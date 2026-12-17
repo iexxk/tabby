@@ -1,0 +1,35 @@
+h3 SSH 公钥免密
+
+p.text-muted
+    | 开关表示本地保存的期望状态，切换后会立即应用到对应服务器；失败时会自动恢复开关。
+    br
+    | 「同步状态」会读取所有服务器的 authorized_keys 实际状态，并覆盖本地状态。
+
+.mb-3
+    .text-muted.mb-1 当前管理的公钥（在配置项 ssh.authorizedKeys.publicKey 中修改）
+    code.d-block.text-break {{ publicKey || '（未配置）' }}
+
+.d-flex.align-items-center.mb-3
+    button.btn.btn-primary(
+        (click)='syncAll()',
+        [disabled]='syncing || busy.size > 0'
+    )
+        i.fas.fa-fw.fa-sync([class.fa-spin]='syncing')
+        span.ms-1 {{ syncing ? '同步中…' : '同步状态' }}
+    span.text-muted.ms-3 按服务器实际状态覆盖本地开关
+
+.list-group
+    .list-group-item.d-flex.align-items-center(*ngFor='let target of targets')
+        i.fas.fa-fw.fa-server.me-3
+        .me-auto
+            div {{ target.name }}
+            small.text-muted {{ target.description }}
+            .text-danger.small(*ngIf='errors[target.id]') {{ errors[target.id] }}
+        i.fas.fa-fw.fa-spinner.fa-spin.me-3(*ngIf='busy.has(target.id) || syncing')
+        toggle(
+            [ngModel]='enabled.has(target.id)',
+            (ngModelChange)='setEnabled(target, $event)',
+            [disabled]='busy.has(target.id) || syncing'
+        )
+    .list-group-item.text-muted(*ngIf='!targets.length')
+        | 暂无 SSH 连接

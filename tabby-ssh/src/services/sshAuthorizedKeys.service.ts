@@ -1,0 +1,132 @@
+import { Injectable } from '@angular/core'
+import { ConfigService, PartialProfile, ProfilesService } from 'tabby-core'
+import { SSHProfile } from '../api'
+import {
+    buildCheckCommand,
+    buildDisableCommand,
+    buildEnableCommand,
+    errorMessage,
+    isSuccessOutput,
+    parseAuthorizedKey,
+    parseCheckResult,
+} from '../authorizedKeys'
+import { SSHExecService } from './sshExec.service'
+
+export interface SSHAuthorizedKeysTarget {
+    id: string
+    name: string
+    description: string
+    profile: PartialProfile<SSHProfile>
+}
+
+@Injectable({ providedIn: 'root' })
+export class SSHAuthorizedKeysService {
+    constructor (
+        private config: ConfigService,
+        private profilesService: ProfilesService,
+        private exec: SSHExecService,
+    ) { }
+
+    getPublicKey (): string {
+        return String(this.config.store.ssh.authorizedKeys.publicKey ?? '').trim()
+    }
+
+    isEnabled (id: string): boolean {
+        return this.enabledIds().includes(id)
+    }
+
+    async listTargets (): Promise<SSHAuthorizedKeysTarget[]> {
+        const profiles = await this.profilesService.getProfiles({ includeBuiltin: false, clone: true })
+        const targets: SSHAuthorizedKeysTarget[] = []
+        for (const profile of profiles) {
+            if (profile.type !== 'ssh' || !profile.id || profile.isBuiltin || profile.isTemplate) {
+                continue
+            }
+            const sshProfile = profile as PartialProfile<SSHProfile>
+            const full = this.profilesService.getConfigProxyForProfile<SSHProfile>(sshProfile)
+            const host = full.options.host.trim()
+            if (!host) {
+                continue
+            }
+            const user = full.options.user || 'root'
+            const port = full.options.port ?? 22
+            targets.push({
+                id: profile.id,
+                name: profile.name || `${user}@${host}`,
+                description: `${user}@${host}:${port}`,
+                profile: sshProfile,
+            })
+        }
+        return targets
+    }
+
+    async setEnabled (target: SSHAuthorizedKeysTarget, enabled: boolean): Promise<void> {
+        const key = parseAuthorizedKey(this.getPublicKey())
+        const wasEnabled = this.isEnabled(target.id)
+        if (wasEnabled === enabled) {
+            return
+        }
+        this.setTargetEnabled(target.id, enabled)
+        try {
+            await this.config.save()
+            const profile = this.profilesService.getConfigProxyForProfile<SSHProfile>(target.profile)
+            const command = enabled ? buildEnableCommand(key) : buildDisableCommand(key)
+            const result = await this.exec.exec(profile, command)
+            if (!isSuccessOutput(result.stdout)) {
+                throw new Error(result.stderr.trim() || '服务器未确认操作完成')
+            }
+        } catch (error) {
+            this.setTargetEnabled(target.id, wasEnabled)
+            await this.config.save().catch(() => undefined)
+            throw new Error(errorMessage(error))
+        }
+    }
+
+    async sync (targets: SSHAuthorizedKeysTarget[]): Promise<Record<string, string>> {
+        const key = parseAuthorizedKey(this.getPublicKey())
+        const command = buildCheckCommand(key)
+        const previous = this.enabledIds()
+        const errors: Record<string, string> = {}
+        const checks = await Promise.all(targets.map(async target => {
+            try {
+                const profile = this.profilesService.getConfigProxyForProfile<SSHProfile>(target.profile)
+                const result = await this.exec.exec(profile, command)
+                return { id: target.id, present: parseCheckResult(result.stdout, result.stderr), error: null as string|null }
+            } catch (error) {
+                return { id: target.id, present: false, error: errorMessage(error) }
+            }
+        }))
+
+        const enabled: string[] = []
+        for (const check of checks) {
+            if (check.error) {
+                errors[check.id] = check.error
+                if (previous.includes(check.id)) {
+                    enabled.push(check.id)
+                }
+            } else if (check.present) {
+                enabled.push(check.id)
+            }
+        }
+        this.setEnabledIds(enabled)
+        await this.config.save()
+        return errors
+    }
+
+    private enabledIds (): string[] {
+        const ids = this.config.store.ssh.authorizedKeys.enabledProfiles
+        return Array.isArray(ids) ? ids : []
+    }
+
+    private setEnabledIds (ids: string[]): void {
+        this.config.store.ssh.authorizedKeys.enabledProfiles = [...new Set(ids)]
+    }
+
+    private setTargetEnabled (id: string, enabled: boolean): void {
+        const ids = this.enabledIds().filter(x => x !== id)
+        if (enabled) {
+            ids.push(id)
+        }
+        this.setEnabledIds(ids)
+    }
+}
