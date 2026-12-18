@@ -9,7 +9,7 @@
     .profile-tree.h-100
         .d-flex.flex-column.p-2.profile-tree-container
 
-            ng-container(*ngFor='let group of rootGroups')
+            ng-container(*ngFor='let group of rootGroups; trackBy: trackById')
                 ng-container(*ngTemplateOutlet='recursiveGroup; context: {$implicit: group, depth: 0}')
 
             ng-template(#recursiveGroup let-group let-depth='depth')
@@ -27,16 +27,27 @@
                     span.ms-2.me-auto {{ group.name || ("Ungrouped"|translate) }}
 
                 ng-container(*ngIf='!group.collapsed')
-                    ng-container(*ngFor='let profile of group.profiles')
+                    ng-container(*ngFor='let profile of group.profiles; trackBy: trackById')
                         a.tree-item(
                             (dblclick)='launchProfile(profile)',
                             [style.paddingLeft.px]='(depth + 1) * 20',
                             (contextmenu)='profileContextMenu(profile, $event)',
+                            [class.has-row-action]='!!rowAction(profile)',
                             href='#'
                         )
                             .fw-20
                                 profile-icon.ms-1([icon]='profile.icon', [color]='profile.color')
-                            span.ms-2.no-wrap {{ profile.name }}
+                            span.ms-2.no-wrap.profile-name {{ profile.name }}
+
+                            .row-action(
+                                *ngIf='rowAction(profile) as action',
+                                [ngClass]='action.cssClass',
+                                [ngbTooltip]='action.title',
+                                (click)='runRowAction(profile, action, $event)',
+                                (dblclick)='stopRowActionEvent($event)'
+                            )
+                                i.fas.fa-fw.fa-spinner.fa-spin(*ngIf='isRowActionBusy(profile)')
+                                i(*ngIf='!isRowActionBusy(profile)', [ngClass]='action.icon')
 
                             .actions
                                 .action((click)='launchProfile(profile)')

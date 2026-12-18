@@ -1,12 +1,15 @@
+import * as fs from 'fs/promises'
+import * as os from 'os'
+import * as path from 'path'
+
 export interface ParsedPublicKey {
     type: string
     blob: string
     line: string
 }
 
-export const KEY_PRESENT_MARKER = 'TABBY_KEY_PRESENT'
-export const KEY_ABSENT_MARKER = 'TABBY_KEY_ABSENT'
 export const KEY_OK_MARKER = 'TABBY_KEY_OK'
+export const DEFAULT_PRIVATE_KEY_PATH = '~/.ssh/id_ed25519'
 
 export function parseAuthorizedKey (input: string): ParsedPublicKey {
     const parts = input.trim().split(/\s+/).filter(Boolean)
@@ -32,39 +35,6 @@ export function shellQuote (value: string): string {
 export function wrapRemoteScript (script: string): string {
     const encoded = Buffer.from(script, 'utf8').toString('base64')
     return `echo '${encoded}' | base64 -d | sh`
-}
-
-export function buildCheckCommand (key: ParsedPublicKey): string {
-    const script = [
-        `d="$HOME/.ssh"`,
-        `f="$d/authorized_keys"`,
-        `if [ ! -e "$f" ]; then`,
-        `    echo ${KEY_ABSENT_MARKER}`,
-        `    exit 0`,
-        `fi`,
-        `if [ ! -f "$f" ]; then`,
-        `    echo "$f is not a regular file" >&2`,
-        `    exit 2`,
-        `fi`,
-        `LC_ALL=C awk -v t=${shellQuote(key.type)} -v b=${shellQuote(key.blob)} '`,
-        `    {`,
-        `        for (i = 1; i < NF; i++) {`,
-        `            if ($i == t && $(i + 1) == b) found = 1`,
-        `        }`,
-        `    }`,
-        `    END { exit found ? 0 : 1 }`,
-        `' "$f"`,
-        `rc=$?`,
-        `if [ "$rc" -eq 0 ]; then`,
-        `    echo ${KEY_PRESENT_MARKER}`,
-        `elif [ "$rc" -eq 1 ]; then`,
-        `    echo ${KEY_ABSENT_MARKER}`,
-        `else`,
-        `    echo "读取 $f 失败 (awk 退出码 $rc)" >&2`,
-        `    exit "$rc"`,
-        `fi`,
-    ].join('\n') + '\n'
-    return wrapRemoteScript(script)
 }
 
 export function buildEnableCommand (key: ParsedPublicKey): string {
@@ -101,7 +71,6 @@ export function buildEnableCommand (key: ParsedPublicKey): string {
         `fi`,
         `chmod 600 "$tmp"`,
         `mv -f "$tmp" "$f"`,
-        `trap - EXIT`,
         `echo ${KEY_OK_MARKER}`,
     ].join('\n') + '\n'
     return wrapRemoteScript(script)
@@ -136,21 +105,9 @@ export function buildDisableCommand (key: ParsedPublicKey): string {
         `' "$f" > "$tmp"`,
         `chmod 600 "$tmp"`,
         `mv -f "$tmp" "$f"`,
-        `trap - EXIT`,
         `echo ${KEY_OK_MARKER}`,
     ].join('\n') + '\n'
     return wrapRemoteScript(script)
-}
-
-export function parseCheckResult (stdout: string, stderr = ''): boolean {
-    const lines = stdout.split(/\r?\n/).map(line => line.trim())
-    if (lines.includes(KEY_PRESENT_MARKER)) {
-        return true
-    }
-    if (lines.includes(KEY_ABSENT_MARKER)) {
-        return false
-    }
-    throw new Error(stderr.trim() || '无法识别服务器的检查结果')
 }
 
 export function isSuccessOutput (stdout: string): boolean {
@@ -169,4 +126,30 @@ export function errorMessage (error: unknown): string {
     } catch {
         return String(error)
     }
+}
+
+export function expandHome (filePath: string): string {
+    if (filePath === '~') {
+        return os.homedir()
+    }
+    if (filePath.startsWith('~/') || filePath.startsWith('~\\')) {
+        return path.join(os.homedir(), filePath.slice(2))
+    }
+    return filePath
+}
+
+export function resolveAuthorizedKeyPaths (privateKeyPath: string): { privateKeyPath: string, publicKeyPath: string } {
+    const resolvedPrivateKeyPath = expandHome(privateKeyPath)
+    return {
+        privateKeyPath: resolvedPrivateKeyPath,
+        publicKeyPath: `${resolvedPrivateKeyPath}.pub`,
+    }
+}
+
+export async function loadPublicKeyFile (privateKeyPath: string): Promise<ParsedPublicKey> {
+    const { publicKeyPath } = resolveAuthorizedKeyPaths(privateKeyPath)
+    const contents = await fs.readFile(publicKeyPath, 'utf8').catch(error => {
+        throw new Error(`无法读取本地公钥 ${publicKeyPath}：${errorMessage(error)}`)
+    })
+    return parseAuthorizedKey(contents)
 }

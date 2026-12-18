@@ -1,4 +1,4 @@
-import { Component, HostBinding, HostListener, Input } from '@angular/core'
+import { Component, HostBinding, HostListener, Input, Optional, Inject } from '@angular/core'
 import { TranslateService } from '@ngx-translate/core'
 import { NgbModal } from '@ng-bootstrap/ng-bootstrap'
 import deepClone from 'clone-deep'
@@ -8,7 +8,7 @@ import { ConfigService } from '../services/config.service'
 import { ProfilesService } from '../services/profiles.service'
 import { AppService } from '../services/app.service'
 import { PlatformService } from '../api/platform'
-import { ProfileProvider } from '../api/index'
+import { ProfileTreeRowAction, ProfileTreeRowActionProvider, ProfileProvider } from '../api/index'
 import { PartialProfileGroup, ProfileGroup, PartialProfile, Profile } from '../index'
 import { BaseComponent } from './base.component'
 
@@ -37,6 +37,9 @@ export class ProfileTreeComponent extends BaseComponent {
     panelStartWidth = this.panelInternalWidth
     panelIsResizing = false
     panelStartX = 0
+    private rowActionCache = new Map<string, ProfileTreeRowAction|null>()
+    private busyRowActions = new Set<string>()
+    private rowActionProviders: ProfileTreeRowActionProvider[]
 
     constructor (
         private app: AppService,
@@ -45,13 +48,18 @@ export class ProfileTreeComponent extends BaseComponent {
         private profilesService: ProfilesService,
         private translate: TranslateService,
         private ngbModal: NgbModal,
+        @Optional() @Inject(ProfileTreeRowActionProvider) rowActionProviders: ProfileTreeRowActionProvider[]|null,
     ) {
         super()
+        this.rowActionProviders = [...rowActionProviders ?? []].sort((a, b) => a.weight - b.weight)
     }
 
     async ngOnInit (): Promise<void> {
         await this.loadTreeItems()
-        this.subscribeUntilDestroyed(this.config.changed$, () => this.loadTreeItems())
+        this.subscribeUntilDestroyed(this.config.changed$, () => {
+            this.rowActionCache.clear()
+            this.loadTreeItems()
+        })
         this.app.tabsChanged$.subscribe(() => this.tabStateChanged())
         this.app.activeTabChange$.subscribe(() => this.tabStateChanged())
     }
@@ -231,6 +239,59 @@ export class ProfileTreeComponent extends BaseComponent {
         } catch (error) {
             console.error('Error occurred during search:', error)
         }
+    }
+
+    ////// ROW ACTIONS //////
+    rowAction (profile: PartialProfile<Profile>): ProfileTreeRowAction|null {
+        if (!profile.id) {
+            return null
+        }
+        if (this.rowActionCache.has(profile.id)) {
+            return this.rowActionCache.get(profile.id) ?? null
+        }
+        let action: ProfileTreeRowAction|null = null
+        for (const provider of this.rowActionProviders) {
+            try {
+                action = provider.getAction(profile)
+            } catch (error) {
+                console.error('Profile row action provider failed:', error)
+            }
+            if (action) {
+                break
+            }
+        }
+        this.rowActionCache.set(profile.id, action)
+        return action
+    }
+
+    isRowActionBusy (profile: PartialProfile<Profile>): boolean {
+        return !!profile.id && this.busyRowActions.has(profile.id)
+    }
+
+    async runRowAction (profile: PartialProfile<Profile>, action: ProfileTreeRowAction, event: MouseEvent): Promise<void> {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!profile.id || !action.click || this.busyRowActions.has(profile.id)) {
+            return
+        }
+        this.busyRowActions.add(profile.id)
+        try {
+            await action.click()
+        } catch (error) {
+            console.error('Profile row action failed:', error)
+        } finally {
+            this.busyRowActions.delete(profile.id)
+            this.rowActionCache.delete(profile.id)
+        }
+    }
+
+    stopRowActionEvent (event: Event): void {
+        event.preventDefault()
+        event.stopPropagation()
+    }
+
+    trackById (_index: number, item: PartialProfile<Profile>|PartialProfileGroup<ProfileGroup>): string|undefined {
+        return item.id
     }
 
     ////// RESIZING //////

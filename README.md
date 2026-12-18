@@ -13,6 +13,7 @@
 
 ---
 
+> **Fork feature: SSH public-key access toggle** — temporarily enable/disable SSH public-key login per connection (for AI/automation debugging with on-demand authorization, without sharing passwords). [使用说明 / Usage (中文)](docs/ssh-key-access.md). Windows installer is available from [Releases](https://github.com/iexxk/tabby/releases/latest).
 
 > 👋 Managing remote environments? Check out [Warpgate, my smart SSH/HTTP/MySQL bastion server](https://github.com/warp-tech/warpgate), it works great with Tabby, you'll love it.
 

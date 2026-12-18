@@ -45,6 +45,37 @@ input {
             }
         }
 
+        .profile-name {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        &.has-row-action {
+            padding-right: 28px;
+            .actions {
+                right: 28px;
+            }
+        }
+
+        .row-action {
+            position: absolute;
+            right: .25rem;
+            top: 50%;
+            transform: translateY(-50%);
+            z-index: 1;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 20px;
+            height: 20px;
+            border-radius: .2rem;
+            font-size: .85rem;
+            cursor: pointer;
+            &:hover {
+                background-color: var(--theme-bg-more-2);
+            }
+        }
+
         .actions {
             display: none;
             position: absolute;

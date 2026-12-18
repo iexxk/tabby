@@ -1,4 +1,5 @@
 import { ConfigProvider } from 'tabby-core'
+import { DEFAULT_PRIVATE_KEY_PATH } from './authorizedKeys'
 
 /** @hidden */
 export class SSHConfigProvider extends ConfigProvider {
@@ -12,7 +13,7 @@ export class SSHConfigProvider extends ConfigProvider {
             knownHosts: [],
             verifyHostKeys: true,
             authorizedKeys: {
-                publicKey: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICytaniLudpBIeRWCgSFmqij1ZAiHjF26uJPttyrQFQs exxk.lx@gmail.com',
+                privateKeyPath: DEFAULT_PRIVATE_KEY_PATH,
                 enabledProfiles: [],
             },
         },

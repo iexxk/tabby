@@ -5,16 +5,12 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import test from 'node:test'
 import {
-    buildCheckCommand,
     buildDisableCommand,
     buildEnableCommand,
     errorMessage,
     isSuccessOutput,
-    KEY_ABSENT_MARKER,
     KEY_OK_MARKER,
-    KEY_PRESENT_MARKER,
     parseAuthorizedKey,
-    parseCheckResult,
     shellQuote,
 } from '../src/authorizedKeys.ts'
 
@@ -57,11 +53,6 @@ test('shellQuote escapes single quotes', () => {
 
 test('build*Command produce base64-wrapped scripts with expected markers', () => {
     const key = parseAuthorizedKey(TEST_KEY)
-    const check = decodeScript(buildCheckCommand(key))
-    assert.match(check, /\[ ! -e "\$f" \]/)
-    assert.ok(check.includes(KEY_PRESENT_MARKER))
-    assert.ok(check.includes(KEY_ABSENT_MARKER))
-    assert.ok(check.includes(key.blob))
 
     const enable = decodeScript(buildEnableCommand(key))
     assert.ok(enable.includes(`line='${TEST_KEY}'`))
@@ -76,30 +67,23 @@ test('build*Command produce base64-wrapped scripts with expected markers', () =>
     assert.ok(disable.includes(KEY_OK_MARKER))
 })
 
-test('parseCheckResult and isSuccessOutput detect markers', () => {
-    assert.equal(parseCheckResult(`${KEY_PRESENT_MARKER}\n`), true)
-    assert.equal(parseCheckResult(`noise\n${KEY_ABSENT_MARKER}`), false)
-    assert.throws(() => parseCheckResult('', 'permission denied'), /permission denied/)
+test('isSuccessOutput and errorMessage handle markers and errors', () => {
     assert.equal(isSuccessOutput(`${KEY_OK_MARKER}\r\n`), true)
     assert.equal(isSuccessOutput(''), false)
     assert.equal(errorMessage(new Error('boom')), 'boom')
     assert.equal(errorMessage('text'), 'text')
 })
 
-test('generated scripts enable, check and disable a key idempotently', { skip: !shAvailable }, () => {
+test('generated scripts enable and disable a key idempotently', { skip: !shAvailable }, () => {
     const key = parseAuthorizedKey(TEST_KEY)
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tabby-authorized-keys-'))
     const sshDir = path.join(home, '.ssh')
     const authorizedKeys = path.join(sshDir, 'authorized_keys')
     try {
-        let result = runCommand(buildCheckCommand(key), home)
-        assert.equal(result.status, 0, result.stderr)
-        assert.equal(parseCheckResult(result.stdout), false)
-
         fs.mkdirSync(sshDir, { recursive: true })
         fs.writeFileSync(authorizedKeys, OTHER_KEY)
 
-        result = runCommand(buildEnableCommand(key), home)
+        let result = runCommand(buildEnableCommand(key), home)
         assert.equal(result.status, 0, result.stderr)
         assert.equal(isSuccessOutput(result.stdout), true)
         let lines = fs.readFileSync(authorizedKeys, 'utf8').trimEnd().split('\n')
@@ -111,18 +95,17 @@ test('generated scripts enable, check and disable a key idempotently', { skip: !
         lines = fs.readFileSync(authorizedKeys, 'utf8').trimEnd().split('\n')
         assert.deepEqual(lines, [OTHER_KEY, TEST_KEY])
 
-        result = runCommand(buildCheckCommand(key), home)
-        assert.equal(result.status, 0, result.stderr)
-        assert.equal(parseCheckResult(result.stdout), true)
-
         result = runCommand(buildDisableCommand(key), home)
         assert.equal(result.status, 0, result.stderr)
         assert.equal(isSuccessOutput(result.stdout), true)
         lines = fs.readFileSync(authorizedKeys, 'utf8').trimEnd().split('\n')
         assert.deepEqual(lines, [OTHER_KEY])
 
-        result = runCommand(buildCheckCommand(key), home)
-        assert.equal(parseCheckResult(result.stdout), false)
+        result = runCommand(buildDisableCommand(key), home)
+        assert.equal(result.status, 0, result.stderr)
+        assert.equal(isSuccessOutput(result.stdout), true)
+        lines = fs.readFileSync(authorizedKeys, 'utf8').trimEnd().split('\n')
+        assert.deepEqual(lines, [OTHER_KEY])
     } finally {
         fs.rmSync(home, { recursive: true, force: true })
     }
@@ -133,7 +116,7 @@ test('generated scripts report errors for a non-regular authorized_keys', { skip
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tabby-authorized-keys-'))
     fs.mkdirSync(path.join(home, '.ssh', 'authorized_keys'), { recursive: true })
     try {
-        for (const command of [buildCheckCommand(key), buildEnableCommand(key), buildDisableCommand(key)]) {
+        for (const command of [buildEnableCommand(key), buildDisableCommand(key)]) {
             const result = runCommand(command, home)
             assert.equal(result.status, 2, result.stderr)
             assert.equal(result.stdout.trim(), '')
@@ -144,7 +127,7 @@ test('generated scripts report errors for a non-regular authorized_keys', { skip
     }
 })
 
-test('generated scripts treat a key with options prefix as present', { skip: !shAvailable }, () => {
+test('generated enable script keeps a key with options prefix without duplicating it', { skip: !shAvailable }, () => {
     const key = parseAuthorizedKey(TEST_KEY)
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tabby-authorized-keys-'))
     const sshDir = path.join(home, '.ssh')
@@ -152,13 +135,15 @@ test('generated scripts treat a key with options prefix as present', { skip: !sh
     fs.mkdirSync(sshDir, { recursive: true })
     fs.writeFileSync(authorizedKeys, `${OTHER_KEY}\nfrom="10.0.0.1" ${TEST_KEY}\n`)
     try {
-        let result = runCommand(buildCheckCommand(key), home)
+        let result = runCommand(buildEnableCommand(key), home)
         assert.equal(result.status, 0, result.stderr)
-        assert.equal(parseCheckResult(result.stdout), true)
+        assert.equal(isSuccessOutput(result.stdout), true)
+        let lines = fs.readFileSync(authorizedKeys, 'utf8').trimEnd().split('\n')
+        assert.deepEqual(lines, [OTHER_KEY, `from="10.0.0.1" ${TEST_KEY}`])
 
         result = runCommand(buildDisableCommand(key), home)
         assert.equal(isSuccessOutput(result.stdout), true)
-        const lines = fs.readFileSync(authorizedKeys, 'utf8').trimEnd().split('\n')
+        lines = fs.readFileSync(authorizedKeys, 'utf8').trimEnd().split('\n')
         assert.deepEqual(lines, [OTHER_KEY])
     } finally {
         fs.rmSync(home, { recursive: true, force: true })

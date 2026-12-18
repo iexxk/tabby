@@ -26,6 +26,8 @@
 
 ----
 
+> **Fork 增强功能：SSH 公钥免密** —— 按连接临时开启/关闭服务器上的 SSH 公钥免密登录，方便给 AI / 自动化工具临时授权、用完即关，无需把密码交给工具。详见 [SSH 公钥免密使用说明](docs/ssh-key-access.md)；Windows 安装包可从 [Releases](https://github.com/iexxk/tabby/releases/latest) 下载。
+
 [**Tabby**](https://tabby.sh) (前身是 **Terminus**) 是一个可高度配置的终端模拟器和 SSH 或串口客户端，支持 Windows，macOS 和 Linux
 
 * 集成 SSH，Telnet 客户端和连接管理器

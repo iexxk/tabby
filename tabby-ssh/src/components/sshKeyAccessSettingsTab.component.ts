@@ -1,6 +1,6 @@
 import { Component, HostBinding } from '@angular/core'
 import { BaseComponent, ConfigService, NotificationsService } from 'tabby-core'
-import { errorMessage } from '../authorizedKeys'
+import { DEFAULT_PRIVATE_KEY_PATH, errorMessage } from '../authorizedKeys'
 import { SSHAuthorizedKeysService, SSHAuthorizedKeysTarget } from '../services/sshAuthorizedKeys.service'
 
 /** @hidden */
@@ -12,6 +12,11 @@ export class SSHKeyAccessSettingsTabComponent extends BaseComponent {
     @HostBinding('class.content-box') true
 
     publicKey = ''
+    publicKeyPath = ''
+    privateKeyPath = ''
+    publicKeyError = ''
+    keyPathInput = ''
+    defaultKeyPath = DEFAULT_PRIVATE_KEY_PATH
     targets: SSHAuthorizedKeysTarget[] = []
     enabled = new Set<string>()
     busy = new Set<string>()
@@ -27,12 +32,27 @@ export class SSHKeyAccessSettingsTabComponent extends BaseComponent {
     }
 
     async ngOnInit (): Promise<void> {
-        this.publicKey = this.authorizedKeys.getPublicKey()
+        await this.refreshKeyInfo()
         await this.refreshTargets()
         this.subscribeUntilDestroyed(this.config.changed$, () => {
-            this.publicKey = this.authorizedKeys.getPublicKey()
+            this.refreshKeyInfo().catch(() => undefined)
             this.refreshTargets().catch(() => undefined)
         })
+    }
+
+    trackById (_index: number, target: SSHAuthorizedKeysTarget): string {
+        return target.id
+    }
+
+    async saveKeyPath (): Promise<void> {
+        const normalized = this.keyPathInput.trim() || DEFAULT_PRIVATE_KEY_PATH
+        const current = String(this.config.store.ssh.authorizedKeys.privateKeyPath ?? '').trim()
+        if (current === normalized) {
+            await this.refreshKeyInfo()
+            return
+        }
+        this.config.store.ssh.authorizedKeys.privateKeyPath = normalized
+        await this.config.save()
     }
 
     async setEnabled (target: SSHAuthorizedKeysTarget, enabled: boolean): Promise<void> {
@@ -89,6 +109,21 @@ export class SSHKeyAccessSettingsTabComponent extends BaseComponent {
             this.notifications.error('同步失败', errorMessage(error))
         } finally {
             this.syncing = false
+        }
+    }
+
+    private async refreshKeyInfo (): Promise<void> {
+        const configuredPath = String(this.config.store.ssh.authorizedKeys.privateKeyPath ?? '').trim() || DEFAULT_PRIVATE_KEY_PATH
+        this.keyPathInput = configuredPath
+        const paths = this.authorizedKeys.getKeyPaths()
+        this.privateKeyPath = paths.privateKeyPath
+        this.publicKeyPath = paths.publicKeyPath
+        try {
+            this.publicKey = await this.authorizedKeys.getPublicKey()
+            this.publicKeyError = ''
+        } catch (error) {
+            this.publicKey = ''
+            this.publicKeyError = errorMessage(error)
         }
     }
 

@@ -1,13 +1,25 @@
 h3 SSH 公钥免密
 
+.mb-3
+    .text-muted.mb-1 私钥路径
+    input.form-control(
+        type='text',
+        [(ngModel)]='keyPathInput',
+        [placeholder]='defaultKeyPath',
+        (change)='saveKeyPath()',
+        (keydown.enter)='saveKeyPath()'
+    )
+    .text-muted.small.mt-1 留空恢复默认（{{ defaultKeyPath }}）；公钥自动读取同目录的同名 .pub 文件
+
 p.text-muted
     | 开关表示本地保存的期望状态，切换后会立即应用到对应服务器；失败时会自动恢复开关。
     br
-    | 「同步状态」会读取所有服务器的 authorized_keys 实际状态，并覆盖本地状态。
+    | 「同步状态」会使用私钥 {{ privateKeyPath }} 尝试公钥登录，按服务器实际是否允许免密登录覆盖本地状态。
 
 .mb-3
-    .text-muted.mb-1 当前管理的公钥（在配置项 ssh.authorizedKeys.publicKey 中修改）
-    code.d-block.text-break {{ publicKey || '（未配置）' }}
+    .text-muted.mb-1 当前管理的公钥（读取自 {{ publicKeyPath }}）
+    code.d-block.text-break {{ publicKey || '（未读取到公钥）' }}
+    .text-danger.small(*ngIf='publicKeyError') {{ publicKeyError }}
 
 .d-flex.align-items-center.mb-3
     button.btn.btn-primary(
@@ -19,7 +31,7 @@ p.text-muted
     span.text-muted.ms-3 按服务器实际状态覆盖本地开关
 
 .list-group
-    .list-group-item.d-flex.align-items-center(*ngFor='let target of targets')
+    .list-group-item.d-flex.align-items-center(*ngFor='let target of targets; trackBy: trackById')
         i.fas.fa-fw.fa-server.me-3
         .me-auto
             div {{ target.name }}

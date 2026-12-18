@@ -1,14 +1,15 @@
 import { Injectable } from '@angular/core'
-import { ConfigService, PartialProfile, ProfilesService } from 'tabby-core'
+import { ConfigService, PartialProfile, Profile, ProfilesService } from 'tabby-core'
 import { SSHProfile } from '../api'
 import {
-    buildCheckCommand,
     buildDisableCommand,
     buildEnableCommand,
+    DEFAULT_PRIVATE_KEY_PATH,
     errorMessage,
     isSuccessOutput,
-    parseAuthorizedKey,
-    parseCheckResult,
+    loadPublicKeyFile,
+    ParsedPublicKey,
+    resolveAuthorizedKeyPaths,
 } from '../authorizedKeys'
 import { SSHExecService } from './sshExec.service'
 
@@ -27,41 +28,53 @@ export class SSHAuthorizedKeysService {
         private exec: SSHExecService,
     ) { }
 
-    getPublicKey (): string {
-        return String(this.config.store.ssh.authorizedKeys.publicKey ?? '').trim()
+    getKeyPaths (): { privateKeyPath: string, publicKeyPath: string } {
+        const configuredPath = String(this.config.store.ssh.authorizedKeys.privateKeyPath ?? '').trim() || DEFAULT_PRIVATE_KEY_PATH
+        return resolveAuthorizedKeyPaths(configuredPath)
+    }
+
+    async getPublicKey (): Promise<string> {
+        return (await this.getParsedPublicKey()).line
     }
 
     isEnabled (id: string): boolean {
         return this.enabledIds().includes(id)
     }
 
+    targetForProfile (profile: PartialProfile<Profile>): SSHAuthorizedKeysTarget|null {
+        if (profile.type !== 'ssh' || !profile.id || profile.isBuiltin || profile.isTemplate) {
+            return null
+        }
+        const sshProfile = profile as PartialProfile<SSHProfile>
+        const full = this.profilesService.getConfigProxyForProfile<SSHProfile>(sshProfile)
+        const host = String(full.options.host ?? '').trim()
+        if (!host) {
+            return null
+        }
+        const user = full.options.user || 'root'
+        const port = full.options.port ?? 22
+        return {
+            id: profile.id,
+            name: profile.name || `${user}@${host}`,
+            description: `${user}@${host}:${port}`,
+            profile: sshProfile,
+        }
+    }
+
     async listTargets (): Promise<SSHAuthorizedKeysTarget[]> {
         const profiles = await this.profilesService.getProfiles({ includeBuiltin: false, clone: true })
         const targets: SSHAuthorizedKeysTarget[] = []
         for (const profile of profiles) {
-            if (profile.type !== 'ssh' || !profile.id || profile.isBuiltin || profile.isTemplate) {
-                continue
+            const target = this.targetForProfile(profile)
+            if (target) {
+                targets.push(target)
             }
-            const sshProfile = profile as PartialProfile<SSHProfile>
-            const full = this.profilesService.getConfigProxyForProfile<SSHProfile>(sshProfile)
-            const host = full.options.host.trim()
-            if (!host) {
-                continue
-            }
-            const user = full.options.user || 'root'
-            const port = full.options.port ?? 22
-            targets.push({
-                id: profile.id,
-                name: profile.name || `${user}@${host}`,
-                description: `${user}@${host}:${port}`,
-                profile: sshProfile,
-            })
         }
         return targets
     }
 
     async setEnabled (target: SSHAuthorizedKeysTarget, enabled: boolean): Promise<void> {
-        const key = parseAuthorizedKey(this.getPublicKey())
+        const key = await this.getParsedPublicKey()
         const wasEnabled = this.isEnabled(target.id)
         if (wasEnabled === enabled) {
             return
@@ -71,7 +84,10 @@ export class SSHAuthorizedKeysService {
             await this.config.save()
             const profile = this.profilesService.getConfigProxyForProfile<SSHProfile>(target.profile)
             const command = enabled ? buildEnableCommand(key) : buildDisableCommand(key)
-            const result = await this.exec.exec(profile, command)
+            let result = await this.exec.exec(profile, command)
+            if (!isSuccessOutput(result.stdout) && !result.stdout.trim() && !result.stderr.trim()) {
+                result = await this.exec.exec(profile, command)
+            }
             if (!isSuccessOutput(result.stdout)) {
                 throw new Error(result.stderr.trim() || '服务器未确认操作完成')
             }
@@ -83,15 +99,12 @@ export class SSHAuthorizedKeysService {
     }
 
     async sync (targets: SSHAuthorizedKeysTarget[]): Promise<Record<string, string>> {
-        const key = parseAuthorizedKey(this.getPublicKey())
-        const command = buildCheckCommand(key)
         const previous = this.enabledIds()
         const errors: Record<string, string> = {}
         const checks = await Promise.all(targets.map(async target => {
             try {
                 const profile = this.profilesService.getConfigProxyForProfile<SSHProfile>(target.profile)
-                const result = await this.exec.exec(profile, command)
-                return { id: target.id, present: parseCheckResult(result.stdout, result.stderr), error: null as string|null }
+                return { id: target.id, present: await this.exec.checkPublicKeyAccess(profile), error: null as string|null }
             } catch (error) {
                 return { id: target.id, present: false, error: errorMessage(error) }
             }
@@ -111,6 +124,10 @@ export class SSHAuthorizedKeysService {
         this.setEnabledIds(enabled)
         await this.config.save()
         return errors
+    }
+
+    private getParsedPublicKey (): Promise<ParsedPublicKey> {
+        return loadPublicKeyFile(this.getKeyPaths().privateKeyPath)
     }
 
     private enabledIds (): string[] {
